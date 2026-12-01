@@ -1,0 +1,8 @@
+{
+    "name": "Santa Chat",
+    "content_in_root": false,
+    "domains": ["santa_chat"],
+    "homeassistant": "2024.1.0",
+    "render_readme": true,
+    "iot_class": "calculated"
+}

@@ -1,0 +1,27 @@
+send_message:
+  name: Send message to Santa
+  description: Sends a message to Santa and gets a reply
+  fields:
+    message:
+      name: Message
+      description: The message to send to Santa
+      required: true
+      example: "Am I on the nice list?"
+      selector:
+        text:
+
+add_wish:
+  name: Add wish to list
+  description: Adds an item to the child's Christmas wish list
+  fields:
+    wish:
+      name: Wish
+      description: The item to add to the wish list
+      required: true
+      example: "Lego Star Wars set"
+      selector:
+        text:
+
+clear_chat:
+  name: Clear chat history
+  description: Clears the conversation history

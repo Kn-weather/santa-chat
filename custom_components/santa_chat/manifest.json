@@ -1,0 +1,12 @@
+{
+  "domain": "santa_chat",
+  "name": "Santa Chat",
+  "codeowners": ["@Kn-weather"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Kn-weather/santa-chat",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Kn-weather/santa-chat/issues",
+  "requirements": [],
+  "version": "1.0.2"
+}

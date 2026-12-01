@@ -1,0 +1,65 @@
+{
+    "title": "Santa Chat",
+    "config": {
+        "step": {
+            "user": {
+                "title": "Santa Chat — Kid Setup",
+                "description": "Set up a magical chat for your child to talk to Santa.",
+                "data": {
+                    "kid_name": "Child's first name",
+                    "kid_pronouns": "Pronouns",
+                    "title": "Card title",
+                    "subtitle": "Card subtitle",
+                    "background_image": "Background image URL (optional)"
+                }
+            },
+            "agent": {
+                "title": "Santa's Agent",
+                "description": "Choose the conversation agent and customize Santa.",
+                "data": {
+                    "agent_id": "Agent ID (from Settings -> Voice assistants)",
+                    "santa_prompt": "Santa system prompt",
+                    "max_tokens": "Max response length",
+                    "auto_welcome": "Show welcome message on load"
+                }
+            },
+            "tts": {
+                "title": "Voice & Wish List",
+                "description": "Optional TTS and wish list todo entity.",
+                "data": {
+                    "tts_browser": "Speak in browser (plays audio in the card/tablet)",
+                    "tts_service": "TTS service for media player (optional)",
+                    "tts_entity": "TTS entity",
+                    "tts_media_player": "Media player",
+                    "todo_list_entity": "Todo list for wish list",
+                    "wish_list_label": "Wish list label"
+                }
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Santa Chat Settings",
+                "description": "Edit all settings.",
+                "data": {
+                    "kid_name": "Child's name",
+                    "kid_pronouns": "Pronouns",
+                    "title": "Title",
+                    "subtitle": "Subtitle",
+                    "background_image": "Background image URL",
+                    "agent_id": "Agent ID",
+                    "santa_prompt": "Santa prompt",
+                    "max_tokens": "Max tokens",
+                    "auto_welcome": "Auto welcome",
+                    "tts_browser": "Speak in browser",
+                    "tts_service": "TTS service",
+                    "tts_entity": "TTS entity",
+                    "tts_media_player": "Media player",
+                    "todo_list_entity": "Todo entity",
+                    "wish_list_label": "Wish list label"
+                }
+            }
+        }
+    }
+}
