@@ -50,7 +50,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Register services — send_message returns the reply as a response
     async def send_message(call: ServiceCall) -> ServiceResponse:
         message = call.data.get("message", "")
         if not message:
@@ -85,7 +84,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
-        # Remove services if no more entries
         if not hass.data.get(DOMAIN):
             for svc in ["send_message", "add_wish", "clear_chat"]:
                 if hass.services.has_service(DOMAIN, svc):
@@ -110,6 +108,19 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._is_typing = False
         self._wish_list_items: list[str] = []
 
+        # Error tracking (for parent troubleshooting sensor)
+        self._error_state = "ok"
+        self._last_error = ""
+        self._last_error_time = ""
+        self._kid_friendly_message = ""
+        self._error_count = 0
+        self._last_raw_response = ""
+
+        # Question tracking (for kid question sensor)
+        self._question_history: list[str] = []
+        self._question_count = 0
+        self._last_question_time = ""
+
     @property
     def kid_name(self) -> str:
         return self.entry.data.get(CONF_KID_NAME, "")
@@ -123,20 +134,43 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         _LOGGER.info("Santa Chat: %s says: %s", self.kid_name, message)
 
         self._last_message = message
+        self._last_question_time = datetime.now().isoformat()
+        self._question_count += 1
+        self._question_history.append(message)
+        if len(self._question_history) > 20:
+            self._question_history = self._question_history[-20:]
+
         self._is_typing = True
         self._chat_history.append(
             {"role": "kid", "text": message, "time": datetime.now().isoformat()}
         )
-        # Update coordinator data so the sensor picks up the change
         self.async_set_updated_data(self.get_attributes())
 
         await self._refresh_wish_list()
 
         try:
-            reply = await self._call_conversation(message)
+            reply, raw_response, was_error = await self._call_conversation(message)
         except Exception as e:
             _LOGGER.error("Santa Chat error: %s", e)
             reply = self._get_busy_message()
+            raw_response = str(e)
+            was_error = True
+
+        if was_error:
+            self._error_state = "error"
+            self._last_error = raw_response or "Unknown error"
+            self._last_error_time = datetime.now().isoformat()
+            self._kid_friendly_message = reply
+            self._error_count += 1
+            self._last_raw_response = raw_response
+            _LOGGER.warning(
+                "Santa Chat: LLM returned error, using kid-friendly message. "
+                "Raw response: %s",
+                raw_response[:200] if raw_response else "(empty)",
+            )
+        else:
+            self._error_state = "ok"
+            self._last_raw_response = raw_response
 
         self._is_typing = False
         self._last_reply = reply
@@ -148,16 +182,10 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         if len(self._chat_history) > 30:
             self._chat_history = self._chat_history[-30:]
 
-        # Update coordinator data so the sensor exposes new attributes
         self.async_set_updated_data(self.get_attributes())
-
-        # Note: TTS is handled by the card, not the integration.
-        # The card's toggle controls whether browser and/or media player TTS fires.
-        # The speaker button on each reply also calls TTS directly from the card.
 
         return reply
 
-    # Kid-friendly messages for when the LLM has errors
     _SANTA_BUSY_MESSAGES = [
         "Ho ho ho! Santa is getting a cookie right now, he will be back in a moment!",
         "Ho ho ho! Mrs. Claus needs me in the kitchen — try again in a moment!",
@@ -167,7 +195,6 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         "Ho ho ho! The workshop is very busy right now, I'll be right back!",
     ]
 
-    # Patterns that indicate an LLM/API error in the reply text
     _ERROR_PATTERNS = [
         "sorry, i had a problem",
         "experiencing high demand",
@@ -189,7 +216,6 @@ class SantaChatCoordinator(DataUpdateCoordinator):
     ]
 
     def _is_error_reply(self, reply: str) -> bool:
-        """Check if the reply is actually an LLM error message."""
         if not reply:
             return True
         reply_lower = reply.lower()
@@ -199,11 +225,13 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         return False
 
     def _get_busy_message(self) -> str:
-        """Get a random kid-friendly Santa-is-busy message."""
         return random.choice(self._SANTA_BUSY_MESSAGES)
 
-    async def _call_conversation(self, message: str) -> str:
-        """Call HA conversation service."""
+    async def _call_conversation(self, message: str) -> tuple[str, str, bool]:
+        """Call HA conversation service.
+
+        Returns tuple of (reply, raw_response, was_error).
+        """
         kid_name = self.kid_name
         pronouns = self.entry.data.get(CONF_KID_PRONOUNS, "they/them")
 
@@ -234,22 +262,19 @@ class SantaChatCoordinator(DataUpdateCoordinator):
                     .get("speech")
                     or ""
                 )
-                # Check if the reply is actually an LLM error message
-                # (e.g. Google Gemini 503 "high demand", rate limits, timeouts)
+                raw_response = str(response)
+
                 if self._is_error_reply(reply):
                     busy_msg = self._get_busy_message()
-                    _LOGGER.warning(
-                        "Santa Chat: LLM returned error, using kid-friendly message: %s",
-                        reply[:100] if reply else "(empty)",
-                    )
-                    return busy_msg
+                    return (busy_msg, reply, True)
                 if reply:
-                    return reply
+                    return (reply, raw_response, False)
+                return (self._get_busy_message(), "(empty response)", True)
         except Exception as e:
             _LOGGER.error("Santa Chat conversation error: %s", e)
+            return (self._get_busy_message(), str(e), True)
 
-        # Network/service error — also use a kid-friendly message
-        return self._get_busy_message()
+        return (self._get_busy_message(), "(no response)", True)
 
     async def _speak_reply(self, text: str) -> None:
         """Speak via TTS."""
@@ -322,7 +347,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self.async_set_updated_data(self.get_attributes())
 
     def get_attributes(self) -> dict[str, Any]:
-        """Get all attributes for sensor."""
+        """Get all attributes for sensors."""
         return {
             "kid_name": self.kid_name,
             "chat_history": self._chat_history,
@@ -344,6 +369,15 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             "auto_welcome": self.entry.data.get(CONF_AUTO_WELCOME, True),
             "kid_pronouns": self.entry.data.get(CONF_KID_PRONOUNS, "they/them"),
             "max_tokens": self.entry.data.get(CONF_MAX_TOKENS, 150),
+            "error_state": self._error_state,
+            "last_error": self._last_error,
+            "last_error_time": self._last_error_time,
+            "kid_friendly_message": self._kid_friendly_message,
+            "error_count": self._error_count,
+            "last_raw_response": self._last_raw_response,
+            "question_history": self._question_history,
+            "question_count": self._question_count,
+            "last_question_time": self._last_question_time,
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
