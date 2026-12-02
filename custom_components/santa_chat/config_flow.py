@@ -21,6 +21,8 @@ from .const import (
     CONF_SUBTITLE,
     CONF_TITLE,
     CONF_TODO_LIST_ENTITY,
+    CONF_TRACKER_ENABLED,
+    CONF_TRACKER_PREFIX,
     CONF_TTS_BROWSER,
     CONF_TTS_ENTITY,
     CONF_TTS_MEDIA_PLAYER,
@@ -30,6 +32,7 @@ from .const import (
     DEFAULT_SANTA_PROMPT,
     DEFAULT_SUBTITLE,
     DEFAULT_TITLE,
+    DEFAULT_TRACKER_PREFIX,
     DEFAULT_WISH_LIST_LABEL,
     DOMAIN,
 )
@@ -101,6 +104,34 @@ class SantaChatConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 3 — TTS + wish list."""
         if user_input is not None:
             self._santa_data.update(user_input)
+            return await self.async_step_tracker()
+
+        return self.async_show_form(
+            step_id="tts",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_TTS_BROWSER, default=True): bool,
+                    vol.Optional(CONF_TTS_SERVICE, default=""): str,
+                    vol.Optional(CONF_TTS_ENTITY, default=""): str,
+                    vol.Optional(CONF_TTS_MEDIA_PLAYER, default=""): str,
+                    vol.Optional(CONF_TODO_LIST_ENTITY, default=""): str,
+                    vol.Optional(
+                        CONF_WISH_LIST_LABEL, default=DEFAULT_WISH_LIST_LABEL
+                    ): str,
+                }
+            ),
+        )
+
+    async def async_step_tracker(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 4 — Santa Tracker integration (optional).
+
+        If enabled, Santa Chat reads tracker sensors (sensor.{prefix}_*)
+        and injects live location/speed/presents data into conversations.
+        """
+        if user_input is not None:
+            self._santa_data.update(user_input)
             data = {
                 CONF_KID_NAME: self._santa_data.get(CONF_KID_NAME, ""),
                 CONF_KID_PRONOUNS: self._santa_data.get(
@@ -132,6 +163,12 @@ class SantaChatConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_WISH_LIST_LABEL, DEFAULT_WISH_LIST_LABEL
                 ),
                 CONF_QUICK_PROMPTS: DEFAULT_QUICK_PROMPTS,
+                CONF_TRACKER_ENABLED: self._santa_data.get(
+                    CONF_TRACKER_ENABLED, False
+                ),
+                CONF_TRACKER_PREFIX: self._santa_data.get(
+                    CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX
+                ),
             }
             return self.async_create_entry(
                 title=f"Santa Chat — {data[CONF_KID_NAME]}",
@@ -139,16 +176,12 @@ class SantaChatConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
         return self.async_show_form(
-            step_id="tts",
+            step_id="tracker",
             data_schema=vol.Schema(
                 {
-                    vol.Optional(CONF_TTS_BROWSER, default=True): bool,
-                    vol.Optional(CONF_TTS_SERVICE, default=""): str,
-                    vol.Optional(CONF_TTS_ENTITY, default=""): str,
-                    vol.Optional(CONF_TTS_MEDIA_PLAYER, default=""): str,
-                    vol.Optional(CONF_TODO_LIST_ENTITY, default=""): str,
+                    vol.Optional(CONF_TRACKER_ENABLED, default=False): bool,
                     vol.Optional(
-                        CONF_WISH_LIST_LABEL, default=DEFAULT_WISH_LIST_LABEL
+                        CONF_TRACKER_PREFIX, default=DEFAULT_TRACKER_PREFIX
                     ): str,
                 }
             ),
@@ -231,6 +264,14 @@ class SantaChatOptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(
                         CONF_WISH_LIST_LABEL,
                         default=c.get(CONF_WISH_LIST_LABEL, DEFAULT_WISH_LIST_LABEL),
+                    ): str,
+                    vol.Optional(
+                        CONF_TRACKER_ENABLED,
+                        default=c.get(CONF_TRACKER_ENABLED, False),
+                    ): bool,
+                    vol.Optional(
+                        CONF_TRACKER_PREFIX,
+                        default=c.get(CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX),
                     ): str,
                 }
             ),
