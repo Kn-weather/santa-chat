@@ -20,6 +20,7 @@
 function santaChatFallbackConfig() {
   return {
     title: 'Chat with Santa',
+    santa_avatar_url: '',
     subtitle: 'Direct line to the North Pole',
     quick_prompts: [],
     background_image: '',
@@ -137,6 +138,7 @@ class SantaChatCard extends HTMLElement {
       kid_name: state.attributes.kid_name || '',
       auto_welcome: state.attributes.auto_welcome !== false,
       agent_id: state.attributes.agent_id || '',
+      santa_avatar_url: state.attributes.santa_avatar_url || '',
     };
   }
 
@@ -173,7 +175,7 @@ class SantaChatCard extends HTMLElement {
       <div class="santa-root"${cfg.background_image ? ` style="background-image:linear-gradient(165deg,rgba(139,0,0,0.85),rgba(107,0,0,0.85)),url('${this._esc(cfg.background_image)}');background-size:cover;background-position:center"` : ''}>
         <div class="santa-snow"></div>
         <div class="santa-header">
-          <div class="santa-avatar santa-avatar-idle" id="santa-avatar">🎅</div>
+          <img src="${this._esc(cfg.santa_avatar_url || '/local/santa.png')}" class="santa-avatar santa-avatar-idle" id="santa-avatar" alt="Santa" />
           <div class="santa-header-text">
             <div class="santa-title">${this._esc(cfg.title)}</div>
             <div class="santa-status" id="santa-status">${this._esc(cfg.subtitle)}</div>
@@ -380,7 +382,7 @@ class SantaChatCard extends HTMLElement {
 
       if (m.role === 'santa') {
         const text = m.typing ? '<span class="santa-dots"><span></span><span></span><span></span></span>' : this._esc(m.text);
-        el.innerHTML = `<div class="santa-msg-avatar">🎅</div>
+        el.innerHTML = `<img src="${this._esc(this._getConfig().santa_avatar_url || '/local/santa.png')}" class="santa-msg-avatar" alt="Santa" />
           <div class="santa-msg-content">
             <div class="santa-msg-bubble santa-msg-bubble-santa">${text}</div>
             ${hasTTS && !m.typing ? `<button type="button" class="santa-speak-btn" data-t="${this._esc(m.text)}">🔊</button>` : ''}
@@ -438,7 +440,7 @@ class SantaChatCard extends HTMLElement {
 }
 @keyframes santa-snow-fall { 0% { background-position: 0 0; } 100% { background-position: 0 200px; } }
 .santa-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; z-index: 2; position: relative; }
-.santa-avatar { font-size: 40px; flex-shrink: 0; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4)); }
+.santa-avatar { width: 40px; height: 40px; flex-shrink: 0; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4)); border-radius: 50%; object-fit: cover; }
 .santa-avatar-idle { animation: santa-bounce 3s ease-in-out infinite; }
 @keyframes santa-bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .santa-avatar-thinking { animation: santa-think 0.8s ease-in-out infinite; }
@@ -468,7 +470,7 @@ class SantaChatCard extends HTMLElement {
 @keyframes santa-msg-in { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
 .santa-msg-santa { justify-content: flex-start; }
 .santa-msg-kid { justify-content: flex-end; }
-.santa-msg-avatar { font-size: 24px; flex-shrink: 0; margin-top: 2px; }
+.santa-msg-avatar { width: 28px; height: 28px; flex-shrink: 0; margin-top: 2px; border-radius: 50%; object-fit: cover; }
 .santa-msg-content { display: flex; flex-direction: column; gap: 4px; max-width: 80%; }
 .santa-msg-kid .santa-msg-content { align-items: flex-end; }
 .santa-msg-bubble { padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.5; word-wrap: break-word; }
