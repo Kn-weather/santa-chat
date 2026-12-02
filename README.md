@@ -251,7 +251,7 @@ Everything else is managed by the integration.
 ## Troubleshooting
 
 | Symptom | Cause / Fix |
-|---------|------------|
+|---------|-------------|
 | "Santa is busy" message keeps appearing | The LLM is failing. Check the **error sensor** (`sensor.santa_chat_<kid>_errors`) for the real error. Most common: rate limit, invalid API key, or the conversation agent is offline. |
 | Wish list shows empty | Make sure you've selected a Todo list entity in the integration options, and that the list actually has items. The integration reads items on each message — send a new message to refresh. |
 | Auto-detected wish wasn't added | The kid message didn't match any of the 10+ detection patterns. Use the `santa_chat.add_wish` service to add it manually. |
@@ -279,6 +279,21 @@ Everything else is managed by the integration.
 - **Dependencies**: none (uses HA's built-in `conversation` and `todo`
   integrations at runtime, but does not declare hard dependencies so the
   integration loads even before those are configured)
+- **License**: see repository
+
+## Credits
+
+The chat-card class architecture (HTMLElement subclass with the `_messages` /
+`_busy` / `_conversationId` / `_built` instance fields and the
+`build → renderMessages → setBusy → send` method flow) was originally inspired
+by [Thyraz's assist-chat-card](https://github.com/Thyraz/assist-chat-display).
+
+All visual design (North Pole theme, snow animation, avatar reactions),
+integration binding (reading config from the sensor entity), service-based
+messaging (routing through `santa_chat.send_message` instead of
+`conversation/process` directly), TTS support (browser + media player + toggle),
+quick prompts, the visual editor, wish list auto-detection, and the
+error/question sensors are original work for this integration.
 
 ## License
 

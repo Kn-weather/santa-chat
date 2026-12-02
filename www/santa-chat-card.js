@@ -1,8 +1,17 @@
 /**
  * Santa Chat Card v3.1
- * Calls santa_chat.send_message service via WebSocket with return_response.
- * Reads config from the santa_chat integration sensor entity.
- * Browser TTS + optional media player TTS with toggle.
+ * Routes messages through the santa_chat integration's send_message service
+ * (via callWS with return_response), which handles conversation, wish list
+ * context, error tracking, and chat history. Reads config from the
+ * integration sensor entity. Browser TTS + optional media player TTS.
+ *
+ * The chat-card class architecture (HTMLElement subclass with _messages /
+ * _busy / _conversationId / _built instance fields and the
+ * build -> renderMessages -> setBusy -> send method flow) was originally
+ * inspired by Thyraz's assist-chat-card:
+ *   https://github.com/Thyraz/assist-chat-display
+ * All visual design, integration binding, TTS, quick prompts, visual editor,
+ * and service-based messaging are original work for this integration.
  */
 
 function santaChatFallbackConfig() {
@@ -48,7 +57,7 @@ class SantaChatCardEditor extends HTMLElement {
     root.appendChild(h3);
     const help = document.createElement('p');
     help.style.cssText = 'font-size:12px;color:var(--secondary-text-color);margin:0 0 12px 0';
-    help.textContent = 'Select the Santa Chat sensor entity. All settings are managed in Settings -> Devices & services -> Santa Chat -> Configure.';
+    help.textContent = 'Select the Santa Chat sensor entity. All settings are managed in Settings → Devices & services → Santa Chat → Configure.';
     root.appendChild(help);
     const wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:4px';
@@ -79,7 +88,8 @@ class SantaChatCard extends HTMLElement {
     this._busy = false;
     this._conversationId = null;
     this._built = false;
-    this._ttsMode = 1;
+    // TTS mode: 0=off, 1=browser, 2=media_player, 3=both
+    this._ttsMode = 1; // default: browser
   }
 
   static getConfigElement() { return document.createElement('santa-chat-card-editor'); }
@@ -106,6 +116,7 @@ class SantaChatCard extends HTMLElement {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
   }
 
+  // ─── Read config from integration entity ─────────────────
   _getConfig() {
     if (!this._config.entity || !this._hass) return santaChatFallbackConfig();
     const state = this._hass.states[this._config.entity];
@@ -127,16 +138,19 @@ class SantaChatCard extends HTMLElement {
 
   _refreshConfig() {
     const cfg = this._getConfig();
+    // Update title/subtitle
     const titleEl = this.querySelector('.santa-title');
     if (titleEl) titleEl.textContent = cfg.title;
     const subEl = this.querySelector('.santa-status');
     if (subEl && !this._busy) subEl.textContent = cfg.subtitle;
+    // Update background
     const root = this.querySelector('.santa-root');
     if (root && cfg.background_image) {
       root.style.backgroundImage = `linear-gradient(165deg, rgba(139,0,0,0.85), rgba(107,0,0,0.85)), url('${cfg.background_image}')`;
       root.style.backgroundSize = 'cover';
       root.style.backgroundPosition = 'center';
     }
+    // Update quick prompts
     const promptsEl = this.querySelector('.santa-quick-prompts');
     if (promptsEl) {
       promptsEl.innerHTML = (cfg.quick_prompts || [])
@@ -146,6 +160,7 @@ class SantaChatCard extends HTMLElement {
     }
   }
 
+  // ─── Build the card DOM (once) ────────────────────────────
   _build() {
     this._built = true;
     const cfg = this._getConfig();
@@ -171,6 +186,7 @@ class SantaChatCard extends HTMLElement {
         </div>
       </div>`;
 
+    // Listeners
     this.querySelector('#santa-send').addEventListener('click', () => this._send());
     const input = this.querySelector('#santa-input');
     input.addEventListener('keydown', (e) => {
@@ -178,12 +194,14 @@ class SantaChatCard extends HTMLElement {
     });
     this._attachPromptListeners();
 
+    // TTS mode toggle — cycles: Off → Browser → Media Player → Both
     this.querySelector('#santa-tts-btn').addEventListener('click', () => {
       this._ttsMode = (this._ttsMode + 1) % 4;
       this._updateTtsButton();
     });
     this._updateTtsButton();
 
+    // Welcome message
     if (cfg.auto_welcome && this._messages.length === 0) {
       const kid = cfg.kid_name;
       this._messages.push({
@@ -210,22 +228,28 @@ class SantaChatCard extends HTMLElement {
     });
   }
 
+  // ─── Send message via integration service (returns reply) ─
   async _send() {
     if (this._busy || !this._hass) return;
     const text = (this.querySelector('#santa-input').value || '').trim();
     if (!text) return;
     this.querySelector('#santa-input').value = '';
 
+    // Add kid message
     this._messages.push({ role: 'kid', text });
     this._renderMessages();
     this._setBusy(true);
 
     const cfg = this._getConfig();
 
+    // Typing indicator
     this._messages.push({ role: 'santa', text: '', typing: true });
     this._renderMessages();
 
     try {
+      // Call the integration's send_message service via WebSocket
+      // This goes through the coordinator: wish list context, conversation,
+      // chat history storage, media player TTS — all handled by the integration
       const response = await this._hass.callWS({
         type: 'call_service',
         domain: 'santa_chat',
@@ -236,9 +260,12 @@ class SantaChatCard extends HTMLElement {
 
       const speech = response?.response?.reply || response?.reply || 'Ho ho ho! The elves are working on that!';
 
+      // Replace typing bubble with actual reply
       this._messages[this._messages.length - 1] = { role: 'santa', text: speech };
       this._renderMessages();
 
+      // Auto-play TTS based on the card's toggle mode
+      // Mode 0=off, 1=browser, 2=media_player, 3=both
       if (this._ttsMode === 1 || this._ttsMode === 3) {
         this._speakBrowser(speech);
       }
@@ -246,6 +273,7 @@ class SantaChatCard extends HTMLElement {
         this._speakMediaPlayer(speech, cfg);
       }
 
+      // Avatar reaction
       this._avatarState('replying');
       setTimeout(() => this._avatarState('idle'), 2000);
 
@@ -289,9 +317,11 @@ class SantaChatCard extends HTMLElement {
     const m = modes[this._ttsMode];
     btn.textContent = m.icon;
     btn.title = m.label;
+    // Dim when off
     btn.style.opacity = this._ttsMode === 0 ? '0.4' : '1';
   }
 
+  // ─── TTS ──────────────────────────────────────────────────
   _speakBrowser(text) {
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
@@ -317,6 +347,7 @@ class SantaChatCard extends HTMLElement {
     this._hass.callService(parts[0], parts.slice(1).join('.'), data);
   }
 
+  // ─── Render messages ──────────────────────────────────────
   _renderMessages() {
     const area = this.querySelector('#santa-chat');
     if (!area) return;
@@ -343,10 +374,12 @@ class SantaChatCard extends HTMLElement {
       area.appendChild(el);
     }
 
+    // Speaker buttons — always play regardless of auto-play toggle
     this.querySelectorAll('.santa-speak-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cfg = this._getConfig();
         const text = btn.dataset.t;
+        // Speaker button always plays via both methods if available
         this._speakBrowser(text);
         if (cfg.tts_service) this._speakMediaPlayer(text, cfg);
       });
@@ -355,6 +388,7 @@ class SantaChatCard extends HTMLElement {
     area.scrollTop = area.scrollHeight;
   }
 
+  // ─── Utilities ────────────────────────────────────────────
   _esc(str) {
     if (!str) return '';
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -442,6 +476,6 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: 'santa-chat-card',
   name: 'Santa Chat Card',
-  description: 'Festive chat for kids to talk to Santa — calls integration service, browser TTS, reads config from integration',
+  description: 'Festive chat for kids to talk to Santa — direct WebSocket, browser TTS, reads config from integration',
   preview: true,
 });
