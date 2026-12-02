@@ -1,6 +1,7 @@
 """Santa Chat integration."""
 from __future__ import annotations
 
+import json
 import logging
 import random
 import re
@@ -27,6 +28,9 @@ from .const import (
     CONF_TTS_MEDIA_PLAYER,
     CONF_TTS_BROWSER,
     CONF_TTS_SERVICE,
+    CONF_TRACKER_ENABLED,
+    CONF_TRACKER_PREFIX,
+    DEFAULT_TRACKER_PREFIX,
     CONF_WISH_LIST_LABEL,
     DEFAULT_QUICK_PROMPTS,
     DEFAULT_SANTA_PROMPT,
@@ -51,6 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # Register services — send_message returns the reply as a response
     async def send_message(call: ServiceCall) -> ServiceResponse:
         message = call.data.get("message", "")
         if not message:
@@ -109,6 +114,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._is_typing = False
         self._wish_list_items: list[str] = []
 
+        # Error tracking (for parent troubleshooting sensor)
         self._error_state = "ok"
         self._last_error = ""
         self._last_error_time = ""
@@ -116,6 +122,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._error_count = 0
         self._last_raw_response = ""
 
+        # Question tracking (for kid question sensor)
         self._question_history: list[str] = []
         self._question_count = 0
         self._last_question_time = ""
@@ -145,6 +152,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         )
         self.async_set_updated_data(self.get_attributes())
 
+        # Refresh wish list before sending
         await self._refresh_wish_list()
 
         # Auto-detect wish requests and add to todo list
@@ -163,6 +171,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             raw_response = str(e)
             was_error = True
 
+        # Track error state for the error sensor
         if was_error:
             self._error_state = "error"
             self._last_error = raw_response or "Unknown error"
@@ -193,6 +202,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
 
         return reply
 
+    # Kid-friendly messages for when the LLM has errors
     _SANTA_BUSY_MESSAGES = [
         "Ho ho ho! Santa is getting a cookie right now, he will be back in a moment!",
         "Ho ho ho! Mrs. Claus needs me in the kitchen — try again in a moment!",
@@ -202,6 +212,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         "Ho ho ho! The workshop is very busy right now, I'll be right back!",
     ]
 
+    # Patterns that indicate an LLM/API error in the reply text
     _ERROR_PATTERNS = [
         "sorry, i had a problem",
         "experiencing high demand",
@@ -223,6 +234,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
     ]
 
     def _is_error_reply(self, reply: str) -> bool:
+        """Check if the reply is actually an LLM error message."""
         if not reply:
             return True
         reply_lower = reply.lower()
@@ -232,12 +244,16 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         return False
 
     def _get_busy_message(self) -> str:
+        """Get a random kid-friendly Santa-is-busy message."""
         return random.choice(self._SANTA_BUSY_MESSAGES)
 
     async def _call_conversation(self, message: str) -> tuple[str, str, bool]:
         """Call HA conversation service.
 
         Returns tuple of (reply, raw_response, was_error).
+        - reply: the text shown to the kid (kid-friendly if error)
+        - raw_response: the raw LLM response (for parent troubleshooting)
+        - was_error: True if the LLM returned an error
         """
         kid_name = self.kid_name
         pronouns = self.entry.data.get(CONF_KID_PRONOUNS, "they/them")
@@ -249,6 +265,12 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             context += " If asked about the wish list, reference these items warmly. Never promise specific gifts."
         else:
             context += f" {kid_name} hasn't added anything to their wish list yet."
+
+        # Inject Santa Tracker context if enabled
+        tracker_ctx = self._get_tracker_context()
+        if tracker_ctx:
+            context += f" {tracker_ctx}"
+
         context += f"]\n\n{message}"
 
         try:
@@ -275,11 +297,13 @@ class SantaChatCoordinator(DataUpdateCoordinator):
                 )
                 raw_response = str(response)
 
+                # Check if the reply is actually an LLM error message
                 if self._is_error_reply(reply):
                     busy_msg = self._get_busy_message()
                     return (busy_msg, reply, True)
                 if reply:
                     return (reply, raw_response, False)
+                # Empty reply — treat as error
                 return (self._get_busy_message(), "(empty response)", True)
         except Exception as e:
             _LOGGER.error("Santa Chat conversation error: %s", e)
@@ -337,7 +361,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         r"(?:i\s+want|iwant)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:can|may|could)\s+i\s+(?:have|get)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:will\s+you\s+get\s+me|can\s+you\s+get\s+me|could\s+you\s+get\s+me)\s+(?:a|an|the|some)?\s*(.+)",
-        r"(?:for\s+christmas|for\s+a\s+present|for\s+my\s+present)\s*[,:]?\s*(?:i\s+)?(?:want|would\s+like|like)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:for\s+christmas|for\s+a\s+present|for\s+my\s+present)\s*[,]?\s*(?:i\s+)?(?:want|would\s+like|like)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:i\s+would\s+like|i'd\s+like|id\s+like)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:i\s+really\s+want|i\s+really\s+really\s+want)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:please\s+get\s+me|please\s+bring\s+me)\s+(?:a|an|the|some)?\s*(.+)",
@@ -358,7 +382,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             if match:
                 item = match.group(1).strip()
                 # Clean up trailing punctuation
-                item = re.sub(r'[.!?,;]+$', '', item).strip()
+                item = re.sub(r'[.!?,:]+$', '', item).strip()
                 # Filter out non-wish matches (too short or just articles)
                 if len(item) >= 2 and item not in ('a', 'an', 'the', 'some', 'it', 'that', 'this'):
                     return item
@@ -366,12 +390,13 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         return None
 
     async def _refresh_wish_list(self) -> None:
-        """Refresh wish list from todo entity."""
+        """Refresh wish list from todo entity using both state attributes and service."""
         todo_entity = self.entry.data.get(CONF_TODO_LIST_ENTITY, "")
         if not todo_entity:
             self._wish_list_items = []
             return
 
+        # Method 1: Read from entity state attributes (fast, always available)
         state = self.hass.states.get(todo_entity)
         if state:
             items = state.attributes.get("items", [])
@@ -393,9 +418,161 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._last_reply = ""
         self.async_set_updated_data(self.get_attributes())
 
+    # ── Santa Tracker integration ────────────────────────────
+
+    def _get_tracker_data(self) -> dict[str, Any]:
+        """Read Santa Tracker sensors and return a dict of tracker values.
+
+        Reads sensors using the configured prefix (default: 'santa').
+        Expected sensors (all optional — only reads what exists):
+          sensor.{prefix}_tracker_data       — JSON with l/n/a/o/p/li/ni
+          sensor.{prefix}_last_destination   — last city name
+          sensor.{prefix}_next_destination   — next city name
+          sensor.{prefix}_sleigh_speed_live  — speed in mph
+          sensor.{prefix}_altitude_live      — altitude in feet
+          sensor.{prefix}_journey_complete_live — % complete
+          sensor.{prefix}_presents_delivered — presents count
+          sensor.{prefix}_presents_delivered_live — presents count (live)
+          sensor.{prefix}_cookies_eaten_live — cookies
+          sensor.{prefix}_mince_pies_eaten_live — mince pies
+          sensor.{prefix}_carrots_eaten_live — carrots
+          sensor.{prefix}_milk_drunk_live    — milk in liters
+          sensor.{prefix}_ho_ho_hos_live     — ho-ho-hos count
+          sensor.{prefix}_homes_visited_live — homes visited
+        """
+        prefix = self.entry.data.get(CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX)
+        data: dict[str, Any] = {}
+
+        # Helper to read a sensor state as a string
+        def _read(entity_suffix: str) -> str | None:
+            entity_id = f"sensor.{prefix}_{entity_suffix}"
+            state = self.hass.states.get(entity_id)
+            if state and state.state not in ("unknown", "unavailable", ""):
+                return state.state
+            return None
+
+        # Helper to read a sensor state as an int
+        def _read_int(entity_suffix: str) -> int | None:
+            val = _read(entity_suffix)
+            if val is None:
+                return None
+            try:
+                # Handle formatted numbers like "1,234,567"
+                clean = val.replace(",", "").replace(".", "")
+                return int(clean)
+            except (ValueError, TypeError):
+                return None
+
+        # Helper to read a sensor state as a float
+        def _read_float(entity_suffix: str) -> float | None:
+            val = _read(entity_suffix)
+            if val is None:
+                return None
+            try:
+                return float(val.replace(",", ""))
+            except (ValueError, TypeError):
+                return None
+
+        # Read the main tracker JSON sensor
+        tracker_json = _read("tracker_data")
+        if tracker_json:
+            try:
+                parsed = json.loads(tracker_json)
+                data["last_city"] = parsed.get("l", "")
+                data["next_city"] = parsed.get("n", "")
+                data["latitude"] = parsed.get("a")
+                data["longitude"] = parsed.get("o")
+                data["presents"] = parsed.get("p")
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        # Read individual sensors (override/ supplement the JSON data)
+        if not data.get("last_city"):
+            data["last_city"] = _read("last_destination") or ""
+        if not data.get("next_city"):
+            data["next_city"] = _read("next_destination") or ""
+        if data.get("presents") is None:
+            data["presents"] = _read_int("presents_delivered") or _read_int("presents_delivered_live")
+        data["speed_mph"] = _read_int("sleigh_speed_live")
+        data["altitude_ft"] = _read_int("altitude_live")
+        data["journey_pct"] = _read_float("journey_complete_live")
+        data["cookies"] = _read_int("cookies_eaten_live")
+        data["mince_pies"] = _read_int("mince_pies_eaten_live")
+        data["carrots"] = _read_int("carrots_eaten_live")
+        data["milk_l"] = _read_float("milk_drunk_live")
+        data["ho_ho_hos"] = _read_int("ho_ho_hos_live")
+        data["homes_visited"] = _read_int("homes_visited_live")
+
+        return data
+
+    def _get_tracker_context(self) -> str:
+        """Build a context string with live Santa Tracker data for the LLM.
+
+        Returns empty string if tracker is disabled or no data available.
+        """
+        if not self.entry.data.get(CONF_TRACKER_ENABLED, False):
+            return ""
+
+        data = self._get_tracker_data()
+        if not data:
+            return ""
+
+        parts = []
+
+        # Location
+        if data.get("last_city"):
+            if data.get("next_city") and data["next_city"] != "Journey complete":
+                parts.append(f"Santa is currently in {data['last_city']}, heading to {data['next_city']}.")
+            else:
+                parts.append(f"Santa's last stop was {data['last_city']}.")
+        else:
+            parts.append("Santa is at the North Pole preparing for his journey.")
+
+        # Speed and altitude
+        if data.get("speed_mph"):
+            parts.append(f"Flying at approximately {data['speed_mph']:,} mph.")
+        if data.get("altitude_ft"):
+            parts.append(f"Altitude: {data['altitude_ft']:,} feet.")
+
+        # Presents delivered
+        if data.get("presents") is not None:
+            parts.append(f"Delivered {data['presents']:,} presents so far.")
+
+        # Journey progress
+        if data.get("journey_pct") is not None:
+            parts.append(f"Journey is {data['journey_pct']:.1f}% complete.")
+
+        # Fun stats
+        fun_facts = []
+        if data.get("cookies"):
+            fun_facts.append(f"{data['cookies']:,} cookies eaten")
+        if data.get("mince_pies"):
+            fun_facts.append(f"{data['mince_pies']:,} mince pies")
+        if data.get("carrots"):
+            fun_facts.append(f"{data['carrots']:,} carrots for the reindeer")
+        if data.get("milk_l"):
+            fun_facts.append(f"{data['milk_l']:.1f}L of milk drunk")
+        if data.get("ho_ho_hos"):
+            fun_facts.append(f"{data['ho_ho_hos']:,} ho-ho-hos")
+        if fun_facts:
+            parts.append(f"Fun stats: {', '.join(fun_facts)}.")
+
+        if not parts:
+            return ""
+
+        # Instructions for Santa
+        parts.append(
+            "If the child asks where Santa is, how fast he's flying, "
+            "how many presents he's delivered, or when he'll arrive, "
+            "use this real data to answer cheerfully and magically."
+        )
+
+        return " ".join(parts)
+
     def get_attributes(self) -> dict[str, Any]:
         """Get all attributes for sensors."""
         return {
+            # Main sensor
             "kid_name": self.kid_name,
             "chat_history": self._chat_history,
             "last_message": self._last_message,
@@ -417,12 +594,18 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             "auto_welcome": self.entry.data.get(CONF_AUTO_WELCOME, True),
             "kid_pronouns": self.entry.data.get(CONF_KID_PRONOUNS, "they/them"),
             "max_tokens": self.entry.data.get(CONF_MAX_TOKENS, 150),
+            # Santa Tracker config
+            "tracker_enabled": self.entry.data.get(CONF_TRACKER_ENABLED, False),
+            "tracker_prefix": self.entry.data.get(CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX),
+            "tracker_data": self._get_tracker_data() if self.entry.data.get(CONF_TRACKER_ENABLED, False) else {},
+            # Error sensor attributes
             "error_state": self._error_state,
             "last_error": self._last_error,
             "last_error_time": self._last_error_time,
             "kid_friendly_message": self._kid_friendly_message,
             "error_count": self._error_count,
             "last_raw_response": self._last_raw_response,
+            # Kid question sensor attributes
             "question_history": self._question_history,
             "question_count": self._question_count,
             "last_question_time": self._last_question_time,
