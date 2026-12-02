@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 from datetime import datetime
 from typing import Any
 
@@ -108,7 +109,6 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._is_typing = False
         self._wish_list_items: list[str] = []
 
-        # Error tracking (for parent troubleshooting sensor)
         self._error_state = "ok"
         self._last_error = ""
         self._last_error_time = ""
@@ -116,7 +116,6 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self._error_count = 0
         self._last_raw_response = ""
 
-        # Question tracking (for kid question sensor)
         self._question_history: list[str] = []
         self._question_count = 0
         self._last_question_time = ""
@@ -147,6 +146,14 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         self.async_set_updated_data(self.get_attributes())
 
         await self._refresh_wish_list()
+
+        # Auto-detect wish requests and add to todo list
+        todo_entity = self.entry.data.get(CONF_TODO_LIST_ENTITY, "")
+        if todo_entity:
+            wish_item = self._detect_wish(message)
+            if wish_item:
+                _LOGGER.info("Santa Chat: detected wish '%s' from message", wish_item)
+                await self.add_wish(wish_item)
 
         try:
             reply, raw_response, was_error = await self._call_conversation(message)
@@ -235,9 +242,13 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         kid_name = self.kid_name
         pronouns = self.entry.data.get(CONF_KID_PRONOUNS, "they/them")
 
-        context = f"[Context: Talking to {kid_name} ({pronouns})"
+        # Build rich context with wish list details
+        context = f"[Context: Talking to {kid_name} ({pronouns})."
         if self._wish_list_items:
-            context += f". Wish list: {', '.join(self._wish_list_items)}"
+            context += f" {kid_name}'s Christmas wish list has {len(self._wish_list_items)} item(s): {', '.join(self._wish_list_items)}."
+            context += " If asked about the wish list, reference these items warmly. Never promise specific gifts."
+        else:
+            context += f" {kid_name} hasn't added anything to their wish list yet."
         context += f"]\n\n{message}"
 
         try:
@@ -317,8 +328,42 @@ class SantaChatCoordinator(DataUpdateCoordinator):
                 },
             )
             await self._refresh_wish_list()
+            _LOGGER.info("Santa Chat: added wish '%s' to %s", wish, todo_entity)
         except Exception as e:
             _LOGGER.error("Santa Chat: error adding wish: %s", e)
+
+    # Patterns kids use to ask Santa for presents
+    _WISH_PATTERNS = [
+        r"(?:i\s+want|iwant)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:can|may|could)\s+i\s+(?:have|get)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:will\s+you\s+get\s+me|can\s+you\s+get\s+me|could\s+you\s+get\s+me)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:for\s+christmas|for\s+a\s+present|for\s+my\s+present)\s*[,:]?\s*(?:i\s+)?(?:want|would\s+like|like)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:i\s+would\s+like|i'd\s+like|id\s+like)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:i\s+really\s+want|i\s+really\s+really\s+want)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:please\s+get\s+me|please\s+bring\s+me)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:i\s+wish\s+for|i\s+am\s+wishing\s+for)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:bring\s+me|get\s+me)\s+(?:a|an|the|some)?\s*(.+)\s+for\s+christmas",
+        r"(?:my\s+christmas\s+wish\s+is|all\s+i\s+want\s+for\s+christmas\s+is)\s+(.+)",
+    ]
+
+    def _detect_wish(self, message: str) -> str | None:
+        """Check if the kid's message contains a wish request.
+
+        Returns the wished-for item if detected, or None.
+        """
+        msg_lower = message.lower().strip()
+
+        for pattern in self._WISH_PATTERNS:
+            match = re.match(pattern, msg_lower)
+            if match:
+                item = match.group(1).strip()
+                # Clean up trailing punctuation
+                item = re.sub(r'[.!?,;]+$', '', item).strip()
+                # Filter out non-wish matches (too short or just articles)
+                if len(item) >= 2 and item not in ('a', 'an', 'the', 'some', 'it', 'that', 'this'):
+                    return item
+
+        return None
 
     async def _refresh_wish_list(self) -> None:
         """Refresh wish list from todo entity."""
@@ -331,13 +376,15 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         if state:
             items = state.attributes.get("items", [])
             self._wish_list_items = [
-                item.get("summary", str(item))
+                item.get("summary", item.get("title", str(item)))
                 if isinstance(item, dict)
                 else str(item)
                 for item in items
             ]
+            _LOGGER.debug("Santa Chat: wish list has %d items", len(self._wish_list_items))
         else:
             self._wish_list_items = []
+            _LOGGER.debug("Santa Chat: todo entity %s not found", todo_entity)
 
     async def clear_chat(self) -> None:
         """Clear chat history."""
@@ -354,6 +401,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             "last_message": self._last_message,
             "last_reply": self._last_reply,
             "wish_list_items": self._wish_list_items,
+            "wish_list_count": len(self._wish_list_items),
             "is_typing": self._is_typing,
             "santa_prompt": self.entry.data.get(CONF_SANTA_PROMPT, DEFAULT_SANTA_PROMPT),
             "quick_prompts": self.entry.data.get(CONF_QUICK_PROMPTS, DEFAULT_QUICK_PROMPTS),
