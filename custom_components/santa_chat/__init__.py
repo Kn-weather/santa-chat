@@ -609,7 +609,6 @@ class SantaChatCoordinator(DataUpdateCoordinator):
 
     def _get_tracker_data(self) -> dict[str, Any]:
         """Read Santa Tracker sensors and return a dict of tracker values.
-        """Read Santa Tracker sensors and return a dict of tracker values.
 
         Reads sensors using the configured prefix (default: 'santa').
         Expected sensors (all optional — only reads what exists):
