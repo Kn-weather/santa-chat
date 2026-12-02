@@ -1,6 +1,6 @@
 # Santa Chat — Home Assistant Integration + Card
 
-![Santa Chat Card — example conversation](images/santa-chat-card-example.png)
+![Santa Chat Card — example conversation](santa-chat-card-example.png)
 
 A magical Christmas integration that lets kids chat with Santa Claus through
 Home Assistant's conversation agents. The integration houses all the config
@@ -123,8 +123,7 @@ const reply = result.response.santa_chat.send_message.reply;
 santa-chat/
 ├── hacs.json                              # HACS metadata (integration type)
 ├── README.md                              # This file (rendered by HACS)
-├── images/
-│   └── santa-chat-card-example.png        # Example card screenshot
+├── santa-chat-card-example.png            # Example card screenshot
 ├── custom_components/
 │   └── santa_chat/
 │       ├── __init__.py                    # Coordinator + services + conversation logic
