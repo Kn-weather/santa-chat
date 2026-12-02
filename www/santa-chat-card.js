@@ -1,9 +1,12 @@
 /**
- * Santa Chat Card v3.1
+ * Santa Chat Card v3.2
  * Routes messages through the santa_chat integration's send_message service
  * (via callWS with return_response), which handles conversation, wish list
  * context, error tracking, and chat history. Reads config from the
- * integration sensor entity. Browser TTS + optional media player TTS.
+ * integration sensor entity.
+ *
+ * TTS: Two independent speaker buttons (browser + media player), each
+ * red when off / green when on (Christmas colors), with tooltips.
  *
  * The chat-card class architecture (HTMLElement subclass with _messages /
  * _busy / _conversationId / _built instance fields and the
@@ -88,8 +91,9 @@ class SantaChatCard extends HTMLElement {
     this._busy = false;
     this._conversationId = null;
     this._built = false;
-    // TTS mode: 0=off, 1=browser, 2=media_player, 3=both
-    this._ttsMode = 1; // default: browser
+    // TTS: two independent toggles (red when off, green when on)
+    this._ttsBrowser = true;      // browser TTS on by default
+    this._ttsMediaPlayer = false;  // media player TTS off by default
   }
 
   static getConfigElement() { return document.createElement('santa-chat-card-editor'); }
@@ -150,10 +154,10 @@ class SantaChatCard extends HTMLElement {
       root.style.backgroundSize = 'cover';
       root.style.backgroundPosition = 'center';
     }
-    // Update quick prompts
+    // Update quick prompts — only if section exists and there are prompts
     const promptsEl = this.querySelector('.santa-quick-prompts');
-    if (promptsEl) {
-      promptsEl.innerHTML = (cfg.quick_prompts || [])
+    if (promptsEl && cfg.quick_prompts && cfg.quick_prompts.length > 0) {
+      promptsEl.innerHTML = cfg.quick_prompts
         .map((p, i) => `<button type="button" class="santa-prompt-btn" data-i="${i}">${this._esc(p.label)}</button>`)
         .join('');
       this._attachPromptListeners();
@@ -174,12 +178,15 @@ class SantaChatCard extends HTMLElement {
             <div class="santa-title">${this._esc(cfg.title)}</div>
             <div class="santa-status" id="santa-status">${this._esc(cfg.subtitle)}</div>
           </div>
-          <button type="button" class="santa-tts-toggle" id="santa-tts-btn" title="TTS: Browser">🔊</button>
+          <div class="santa-tts-buttons">
+            <button type="button" class="santa-tts-btn tts-off" id="santa-tts-browser" title="Browser TTS: Off">💻</button>
+            <button type="button" class="santa-tts-btn tts-off" id="santa-tts-media" title="Media Player TTS: Off">🔊</button>
+          </div>
         </div>
         <div class="santa-chat-area" id="santa-chat"></div>
-        <div class="santa-quick-prompts" id="santa-prompts">
-          ${(cfg.quick_prompts || []).map((p, i) => `<button type="button" class="santa-prompt-btn" data-i="${i}">${this._esc(p.label)}</button>`).join('')}
-        </div>
+        ${(cfg.quick_prompts && cfg.quick_prompts.length > 0) ? `<div class="santa-quick-prompts" id="santa-prompts">
+          ${cfg.quick_prompts.map((p, i) => `<button type="button" class="santa-prompt-btn" data-i="${i}">${this._esc(p.label)}</button>`).join('')}
+        </div>` : ''}
         <div class="santa-input-row">
           <input type="text" id="santa-input" placeholder="Type your message to Santa..." autocomplete="off" />
           <button type="button" id="santa-send" class="santa-send-btn">Send</button>
@@ -194,12 +201,18 @@ class SantaChatCard extends HTMLElement {
     });
     this._attachPromptListeners();
 
-    // TTS mode toggle — cycles: Off → Browser → Media Player → Both
-    this.querySelector('#santa-tts-btn').addEventListener('click', () => {
-      this._ttsMode = (this._ttsMode + 1) % 4;
-      this._updateTtsButton();
+    // TTS buttons — two independent toggles (browser + media player)
+    this.querySelector('#santa-tts-browser').addEventListener('click', () => {
+      this._ttsBrowser = !this._ttsBrowser;
+      this._updateTtsButtons();
     });
-    this._updateTtsButton();
+    this.querySelector('#santa-tts-media').addEventListener('click', () => {
+      const cfg = this._getConfig();
+      if (!cfg.tts_service) return; // can't toggle if no media player configured
+      this._ttsMediaPlayer = !this._ttsMediaPlayer;
+      this._updateTtsButtons();
+    });
+    this._updateTtsButtons();
 
     // Welcome message
     if (cfg.auto_welcome && this._messages.length === 0) {
@@ -264,12 +277,11 @@ class SantaChatCard extends HTMLElement {
       this._messages[this._messages.length - 1] = { role: 'santa', text: speech };
       this._renderMessages();
 
-      // Auto-play TTS based on the card's toggle mode
-      // Mode 0=off, 1=browser, 2=media_player, 3=both
-      if (this._ttsMode === 1 || this._ttsMode === 3) {
+      // TTS: each button controls its own speaker independently
+      if (this._ttsBrowser) {
         this._speakBrowser(speech);
       }
-      if (this._ttsMode === 2 || this._ttsMode === 3) {
+      if (this._ttsMediaPlayer && cfg.tts_service) {
         this._speakMediaPlayer(speech, cfg);
       }
 
@@ -305,20 +317,27 @@ class SantaChatCard extends HTMLElement {
     if (av) av.className = `santa-avatar santa-avatar-${state}`;
   }
 
-  _updateTtsButton() {
-    const btn = this.querySelector('#santa-tts-btn');
-    if (!btn) return;
-    const modes = [
-      { icon: '🔇', label: 'TTS: Off' },
-      { icon: '📢', label: 'TTS: Browser (plays in card)' },
-      { icon: '🔊', label: 'TTS: Media Player (plays on speaker)' },
-      { icon: '🔊📢', label: 'TTS: Both (browser + speaker)' },
-    ];
-    const m = modes[this._ttsMode];
-    btn.textContent = m.icon;
-    btn.title = m.label;
-    // Dim when off
-    btn.style.opacity = this._ttsMode === 0 ? '0.4' : '1';
+  _updateTtsButtons() {
+    const cfg = this._getConfig();
+    const hasMedia = !!cfg.tts_service;
+
+    const browserBtn = this.querySelector('#santa-tts-browser');
+    if (browserBtn) {
+      browserBtn.classList.toggle('tts-on', this._ttsBrowser);
+      browserBtn.classList.toggle('tts-off', !this._ttsBrowser);
+      browserBtn.title = `Browser TTS: ${this._ttsBrowser ? 'On (plays in card)' : 'Off'}`;
+    }
+
+    const mediaBtn = this.querySelector('#santa-tts-media');
+    if (mediaBtn) {
+      mediaBtn.classList.toggle('tts-on', this._ttsMediaPlayer);
+      mediaBtn.classList.toggle('tts-off', !this._ttsMediaPlayer);
+      mediaBtn.title = hasMedia
+        ? `Media Player TTS: ${this._ttsMediaPlayer ? 'On (plays on speaker)' : 'Off'}`
+        : 'Media Player TTS: not configured (set TTS service in integration options)';
+      mediaBtn.style.opacity = hasMedia ? '1' : '0.3';
+      mediaBtn.disabled = !hasMedia;
+    }
   }
 
   // ─── TTS ──────────────────────────────────────────────────
@@ -427,12 +446,19 @@ class SantaChatCard extends HTMLElement {
 .santa-avatar-replying { animation: santa-hoho 0.4s ease-in-out 3; }
 @keyframes santa-hoho { 0%,100% { transform: scale(1); } 50% { transform: scale(1.2) rotate(-3deg); } }
 .santa-header-text { flex: 1; }
-.santa-tts-toggle {
-  flex-shrink: 0; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,215,0,0.4);
-  border-radius: 10px; padding: 6px 10px; font-size: 16px; cursor: pointer; color: #FFD700;
-  transition: all 0.2s ease; line-height: 1;
+.santa-tts-buttons { display: flex; gap: 6px; flex-shrink: 0; }
+.santa-tts-btn {
+  border-radius: 10px; padding: 6px 10px; font-size: 16px; cursor: pointer;
+  transition: all 0.2s ease; line-height: 1; border: 1px solid rgba(255,215,0,0.4);
 }
-.santa-tts-toggle:hover { background: rgba(255,215,0,0.2); transform: scale(1.1); }
+.santa-tts-btn.tts-on {
+  background: #2e7d32; color: #fff; box-shadow: 0 0 8px rgba(46,125,50,0.6);
+}
+.santa-tts-btn.tts-off {
+  background: #c62828; color: rgba(255,255,255,0.8); box-shadow: 0 0 4px rgba(198,40,40,0.4);
+}
+.santa-tts-btn:hover:not(:disabled) { transform: scale(1.15); }
+.santa-tts-btn:disabled { cursor: not-allowed; }
 .santa-title { font-size: 20px; font-weight: 800; color: #FFD700; text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
 .santa-status { font-size: 12px; color: rgba(255,255,255,0.7); margin-top: 2px; }
 .santa-chat-area { flex: 1; overflow-y: auto; padding: 12px 16px; z-index: 2; position: relative; display: flex; flex-direction: column; gap: 10px; }
