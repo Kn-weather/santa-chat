@@ -20,6 +20,11 @@ CONF_QUICK_PROMPTS = "quick_prompts"
 CONF_MAX_TOKENS = "max_tokens"
 CONF_AUTO_WELCOME = "auto_welcome"
 
+# Santa Tracker integration
+CONF_TRACKER_ENABLED = "tracker_enabled"
+CONF_TRACKER_PREFIX = "tracker_prefix"
+DEFAULT_TRACKER_PREFIX = "santa"
+
 DEFAULT_SANTA_PROMPT = (
     "You are Santa Claus speaking directly from the North Pole workshop. "
     "Keep responses cheerful, warm, magical, and concise (2-3 short sentences). "
@@ -34,10 +39,12 @@ DEFAULT_WISH_LIST_LABEL = "Christmas Wish List"
 
 DEFAULT_QUICK_PROMPTS = [
     {"label": "Am I on the nice list?", "text": "Am I on the nice list?"},
+    {"label": "Where are you?", "text": "Where are you right now Santa?"},
+    {"label": "How fast?", "text": "How fast are you flying?"},
     {"label": "Your reindeer?", "text": "Tell me about your reindeer"},
     {"label": "Mrs. Claus?", "text": "What's Mrs. Claus doing right now?"},
     {"label": "The elves?", "text": "How are the elves doing today?"},
-    {"label": "Hot cocoa?", "text": "Do you have hot cocoa at the North Pole?"},
+    {"label": "Presents?", "text": "How many presents have you delivered?"},
     {"label": "My wish list?", "text": "Can you check my Christmas wish list?"},
 ]
 

@@ -17,7 +17,7 @@
                 "title": "Santa's Agent",
                 "description": "Choose the conversation agent and customize Santa.",
                 "data": {
-                    "agent_id": "Agent ID (from Settings -> Voice assistants)",
+                    "agent_id": "Agent ID (from Settings → Voice assistants)",
                     "santa_prompt": "Santa system prompt",
                     "max_tokens": "Max response length",
                     "auto_welcome": "Show welcome message on load"
@@ -33,6 +33,14 @@
                     "tts_media_player": "Media player",
                     "todo_list_entity": "Todo list for wish list",
                     "wish_list_label": "Wish list label"
+                }
+            },
+            "tracker": {
+                "title": "Santa Tracker Integration",
+                "description": "Optional: connect Santa Chat to your Santa Tracker sensors so Santa can answer questions about his location, speed, and presents delivered.",
+                "data": {
+                    "tracker_enabled": "Enable Santa Tracker integration",
+                    "tracker_prefix": "Tracker sensor prefix (e.g. 'santa' for sensor.santa_tracker_data)"
                 }
             }
         }
@@ -57,7 +65,9 @@
                     "tts_entity": "TTS entity",
                     "tts_media_player": "Media player",
                     "todo_list_entity": "Todo entity",
-                    "wish_list_label": "Wish list label"
+                    "wish_list_label": "Wish list label",
+                    "tracker_enabled": "Enable Santa Tracker",
+                    "tracker_prefix": "Tracker sensor prefix"
                 }
             }
         }
