@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -361,7 +363,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         r"(?:i\s+want|iwant)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:can|may|could)\s+i\s+(?:have|get)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:will\s+you\s+get\s+me|can\s+you\s+get\s+me|could\s+you\s+get\s+me)\s+(?:a|an|the|some)?\s*(.+)",
-        r"(?:for\s+christmas|for\s+a\s+present|for\s+my\s+present)\s*[,]?\s*(?:i\s+)?(?:want|would\s+like|like)\s+(?:a|an|the|some)?\s*(.+)",
+        r"(?:for\s+christmas|for\s+a\s+present|for\s+my\s+present)\s*[,:]?\s*(?:i\s+)?(?:want|would\s+like|like)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:i\s+would\s+like|i'd\s+like|id\s+like)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:i\s+really\s+want|i\s+really\s+really\s+want)\s+(?:a|an|the|some)?\s*(.+)",
         r"(?:please\s+get\s+me|please\s+bring\s+me)\s+(?:a|an|the|some)?\s*(.+)",
@@ -382,7 +384,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             if match:
                 item = match.group(1).strip()
                 # Clean up trailing punctuation
-                item = re.sub(r'[.!?,:]+$', '', item).strip()
+                item = re.sub(r'[.!?,;]+$', '', item).strip()
                 # Filter out non-wish matches (too short or just articles)
                 if len(item) >= 2 and item not in ('a', 'an', 'the', 'some', 'it', 'that', 'this'):
                     return item
@@ -420,7 +422,193 @@ class SantaChatCoordinator(DataUpdateCoordinator):
 
     # ── Santa Tracker integration ────────────────────────────
 
+    _route_data_cache: list | None = None
+
+    def _load_route_data(self) -> list:
+        """Load the bundled Santa route JSON (cached)."""
+        if self._route_data_cache is not None:
+            return self._route_data_cache
+        try:
+            route_path = os.path.join(os.path.dirname(__file__), "santa_route.json")
+            with open(route_path, "r") as f:
+                data = json.load(f)
+            self._route_data_cache = data.get("destinations", [])
+            _LOGGER.debug("Santa Chat: loaded %d route destinations", len(self._route_data_cache))
+        except Exception as e:
+            _LOGGER.error("Santa Chat: error loading route data: %s", e)
+            self._route_data_cache = []
+        return self._route_data_cache
+
+    def _compute_santa_position(self) -> dict[str, Any]:
+        """Compute Santa's current position from the bundled route data.
+
+        Uses the same algorithm as Google's Santa Tracker:
+        - Maps the route's timestamps to the Christmas Eve window
+          (24 Dec 10:00 UTC to 25 Dec 11:00 UTC, 25 hours)
+        - Finds the current destination or flight segment
+        - Interpolates lat/lon using spherical (haversine) interpolation
+        - Interpolates presents delivered proportionally
+
+        Returns a dict compatible with _get_tracker_data().
+        """
+        route = self._load_route_data()
+        if not route or len(route) < 2:
+            return {}
+
+        actual_from = route[0].get("departure", 0) or 0
+        actual_to = route[-1].get("arrival", 0) or 0
+        if actual_to == actual_from:
+            return {}
+
+        now = datetime.now(timezone.utc)
+        current = now.timestamp() * 1000
+
+        # Google's route timing: 24 Dec 10:00 UTC to 25 Dec 11:00 UTC
+        year_start = datetime(
+            now.year, 12, 24, 10, 0, 0, tzinfo=timezone.utc
+        ).timestamp() * 1000
+        year_end = year_start + 90_000_000  # 25 hours in milliseconds
+
+        # Before takeoff — Santa is at the North Pole
+        if current < year_start:
+            return {
+                "last_city": f"{route[0].get('city', 'North Pole')}, {route[0].get('region', '')}",
+                "next_city": f"{route[1].get('city', '')}, {route[1].get('region', '')}",
+                "latitude": route[0].get("location", {}).get("lat", 84.6),
+                "longitude": route[0].get("location", {}).get("lng", 168),
+                "presents": 0,
+            }
+
+        # Journey complete
+        if current >= year_end:
+            return {
+                "last_city": f"{route[-1].get('city', 'North Pole')}, {route[-1].get('region', '')}",
+                "next_city": "Journey complete",
+                "latitude": route[-1].get("location", {}).get("lat", 84.6),
+                "longitude": route[-1].get("location", {}).get("lng", 168),
+                "presents": route[-1].get("presentsDelivered", 0),
+            }
+
+        # Find current destination index
+        idx = len(route) - 1
+        for i, d in enumerate(route):
+            departure = d.get("departure", 0) or 0
+            if departure == 0:
+                continue
+            # Map route departure to Christmas Eve window
+            adjusted = year_start + (
+                (departure - actual_from) / (actual_to - actual_from)
+            ) * (year_end - year_start)
+            if current <= adjusted:
+                idx = i
+                break
+
+        current_dest = route[idx]
+
+        def _adj(ts):
+            if not ts:
+                return 0
+            return year_start + ((ts - actual_from) / (actual_to - actual_from)) * (
+                year_end - year_start
+            )
+
+        if idx == 0:
+            # At the North Pole / just departed
+            last_dest = route[0]
+            next_dest = route[1]
+            return {
+                "last_city": f"{last_dest.get('city', '')}, {last_dest.get('region', '')}",
+                "next_city": f"{next_dest.get('city', '')}, {next_dest.get('region', '')}",
+                "latitude": last_dest.get("location", {}).get("lat", 84.6),
+                "longitude": last_dest.get("location", {}).get("lng", 168),
+                "presents": 0,
+            }
+
+        previous = route[idx - 1]
+        prev_departure = _adj(previous.get("departure", 0))
+        curr_arrival = _adj(current_dest.get("arrival", 0))
+        curr_departure = _adj(current_dest.get("departure", 0))
+
+        if current >= curr_arrival:
+            # Santa is delivering presents at this destination
+            last_dest = current_dest
+            next_dest = route[idx + 1] if idx + 1 < len(route) else None
+
+            # Interpolate presents (30% during delivery, 70% after)
+            if curr_departure > curr_arrival:
+                ratio = 0.3 + ((current - curr_arrival) / (curr_departure - curr_arrival)) * 0.7
+                ratio = max(0, min(1, ratio))
+            else:
+                ratio = 1.0
+
+            presents = previous.get("presentsDelivered", 0) + (
+                (current_dest.get("presentsDelivered", 0) - previous.get("presentsDelivered", 0)) * ratio
+            )
+
+            return {
+                "last_city": f"{last_dest.get('city', '')}, {last_dest.get('region', '')}",
+                "next_city": (
+                    f"{next_dest.get('city', '')}, {next_dest.get('region', '')}"
+                    if next_dest
+                    else "Journey complete"
+                ),
+                "latitude": current_dest.get("location", {}).get("lat", 84.6),
+                "longitude": current_dest.get("location", {}).get("lng", 168),
+                "presents": int(presents),
+            }
+        else:
+            # Santa is flying between previous and current destination
+            last_dest = previous
+            next_dest = current_dest
+
+            # Flight progress
+            if curr_arrival > prev_departure:
+                flight = (current - prev_departure) / (curr_arrival - prev_departure)
+                flight = max(0, min(1, flight))
+            else:
+                flight = 0
+
+            # Interpolate presents (30% during flight)
+            presents = previous.get("presentsDelivered", 0) + (
+                (current_dest.get("presentsDelivered", 0) - previous.get("presentsDelivered", 0))
+                * flight * 0.3
+            )
+
+            # Spherical (haversine) interpolation for lat/lon
+            lat1 = math.radians(previous.get("location", {}).get("lat", 0))
+            lon1 = math.radians(previous.get("location", {}).get("lng", 0))
+            lat2 = math.radians(current_dest.get("location", {}).get("lat", 0))
+            lon2 = math.radians(current_dest.get("location", {}).get("lng", 0))
+
+            hav = (
+                math.sin((lat1 - lat2) / 2) ** 2
+                + math.cos(lat1) * math.cos(lat2) * math.sin((lon1 - lon2) / 2) ** 2
+            )
+            angle = 2 * math.asin(math.sqrt(min(1, hav)))
+            sin_angle = math.sin(angle)
+
+            if abs(sin_angle) < 0.000001:
+                latitude = previous.get("location", {}).get("lat", 84.6)
+                longitude = previous.get("location", {}).get("lng", 168)
+            else:
+                a = math.sin((1 - flight) * angle) / sin_angle
+                b = math.sin(flight * angle) / sin_angle
+                x = a * math.cos(lat1) * math.cos(lon1) + b * math.cos(lat2) * math.cos(lon2)
+                y = a * math.cos(lat1) * math.sin(lon1) + b * math.cos(lat2) * math.sin(lon2)
+                z = a * math.sin(lat1) + b * math.sin(lat2)
+                latitude = math.degrees(math.atan2(z, math.sqrt(x * x + y * y)))
+                longitude = math.degrees(math.atan2(y, x))
+
+            return {
+                "last_city": f"{last_dest.get('city', '')}, {last_dest.get('region', '')}",
+                "next_city": f"{next_dest.get('city', '')}, {next_dest.get('region', '')}",
+                "latitude": round(latitude, 6),
+                "longitude": round(longitude, 6),
+                "presents": int(presents),
+            }
+
     def _get_tracker_data(self) -> dict[str, Any]:
+        """Read Santa Tracker sensors and return a dict of tracker values.
         """Read Santa Tracker sensors and return a dict of tracker values.
 
         Reads sensors using the configured prefix (default: 'santa').
@@ -503,6 +691,27 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         data["ho_ho_hos"] = _read_int("ho_ho_hos_live")
         data["homes_visited"] = _read_int("homes_visited_live")
 
+        # If no external sensors found, fall back to computed position from bundled route
+        if not data.get("last_city") and not data.get("presents"):
+            computed = self._compute_santa_position()
+            if computed:
+                data.update(computed)
+                # Compute journey percentage from time
+                now = datetime.now(timezone.utc)
+                year_start = datetime(
+                    now.year, 12, 24, 10, 0, 0, tzinfo=timezone.utc
+                ).timestamp() * 1000
+                year_end = year_start + 90_000_000
+                current = now.timestamp() * 1000
+                if current < year_start:
+                    data["journey_pct"] = 0.0
+                elif current >= year_end:
+                    data["journey_pct"] = 100.0
+                else:
+                    data["journey_pct"] = round(
+                        ((current - year_start) / (year_end - year_start)) * 100, 1
+                    )
+
         return data
 
     def _get_tracker_context(self) -> str:
@@ -583,6 +792,7 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             "santa_prompt": self.entry.data.get(CONF_SANTA_PROMPT, DEFAULT_SANTA_PROMPT),
             "quick_prompts": self.entry.data.get(CONF_QUICK_PROMPTS, DEFAULT_QUICK_PROMPTS),
             "background_image": self.entry.data.get(CONF_BACKGROUND_IMAGE, ""),
+            "santa_avatar_url": self.entry.data.get("santa_avatar_url", ""),
             "title": self.entry.data.get(CONF_TITLE, DEFAULT_TITLE),
             "subtitle": self.entry.data.get(CONF_SUBTITLE, DEFAULT_SUBTITLE),
             "agent_id": self.agent_id,
