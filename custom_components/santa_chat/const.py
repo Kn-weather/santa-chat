@@ -24,6 +24,8 @@ CONF_AUTO_WELCOME = "auto_welcome"
 CONF_TRACKER_ENABLED = "tracker_enabled"
 CONF_TRACKER_PREFIX = "tracker_prefix"
 DEFAULT_TRACKER_PREFIX = "santa"
+CONF_TIMEZONE = "timezone"
+DEFAULT_TIMEZONE = ""
 
 DEFAULT_SANTA_PROMPT = (
     "You are Santa Claus speaking directly from the North Pole workshop. "

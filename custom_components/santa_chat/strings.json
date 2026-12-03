@@ -40,7 +40,8 @@
                 "description": "Optional: connect Santa Chat to your Santa Tracker sensors so Santa can answer questions about his location, speed, and presents delivered.",
                 "data": {
                     "tracker_enabled": "Enable Santa Tracker integration",
-                    "tracker_prefix": "Tracker sensor prefix (e.g. 'santa' for sensor.santa_tracker_data)"
+                    "tracker_prefix": "Tracker sensor prefix (e.g. 'santa' for sensor.santa_tracker_data)",
+                    "timezone": "Your timezone (e.g. 'America/Detroit') for ETA calculation. Leave empty to use HA system timezone."
                 }
             }
         }
@@ -67,7 +68,8 @@
                     "todo_list_entity": "Todo entity",
                     "wish_list_label": "Wish list label",
                     "tracker_enabled": "Enable Santa Tracker",
-                    "tracker_prefix": "Tracker sensor prefix"
+                    "tracker_prefix": "Tracker sensor prefix",
+                    "timezone": "Your timezone for ETA calculation"
                 }
             }
         }
