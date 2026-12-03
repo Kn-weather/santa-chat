@@ -9,6 +9,7 @@ import random
 import re
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
@@ -32,7 +33,9 @@ from .const import (
     CONF_TTS_SERVICE,
     CONF_TRACKER_ENABLED,
     CONF_TRACKER_PREFIX,
+    CONF_TIMEZONE,
     DEFAULT_TRACKER_PREFIX,
+    DEFAULT_TIMEZONE,
     CONF_WISH_LIST_LABEL,
     DEFAULT_QUICK_PROMPTS,
     DEFAULT_SANTA_PROMPT,
@@ -50,6 +53,10 @@ PLATFORMS: list[str] = ["sensor"]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Santa Chat from a config entry."""
     coordinator = SantaChatCoordinator(hass, entry)
+
+    # Pre-load route data asynchronously to avoid blocking the event loop
+    await coordinator.async_load_route_data()
+
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})
@@ -424,6 +431,13 @@ class SantaChatCoordinator(DataUpdateCoordinator):
 
     _route_data_cache: list | None = None
 
+    async def async_load_route_data(self) -> None:
+        """Load route data asynchronously to avoid blocking the event loop.
+
+        Called during setup so the data is cached before any sync access.
+        """
+        await self.hass.async_add_executor_job(self._load_route_data)
+
     def _load_route_data(self) -> list:
         """Load the bundled Santa route JSON (cached)."""
         if self._route_data_cache is not None:
@@ -607,6 +621,86 @@ class SantaChatCoordinator(DataUpdateCoordinator):
                 "presents": int(presents),
             }
 
+    def _get_eta_seconds(self) -> int:
+        """Compute ETA in seconds based on user's timezone and route data.
+
+        Finds the route destination closest to the user's timezone
+        and calculates how many seconds until Santa arrives there.
+        Returns 0 if Santa has already arrived or data is unavailable.
+        """
+        route = self._load_route_data()
+        if not route or len(route) < 2:
+            return 0
+
+        # Get user's timezone from config, or fall back to HA system timezone
+        tz_name = self.entry.data.get(CONF_TIMEZONE, DEFAULT_TIMEZONE) or ""
+        if not tz_name:
+            tz_name = self.hass.config.time_zone or "UTC"
+
+        try:
+            tz = ZoneInfo(tz_name)
+            now = datetime.now(timezone.utc)
+            # Get UTC offset for this timezone (in seconds)
+            offset_td = tz.utcoffset(now)
+            offset_seconds = int(offset_td.total_seconds()) if offset_td else 0
+        except Exception as e:
+            _LOGGER.warning("Santa Chat: could not resolve timezone '%s': %s, using UTC", tz_name, e)
+            offset_seconds = 0
+
+        # Find the route destination with the closest timezone offset
+        best_dest = None
+        best_diff = float("inf")
+        for dest in route:
+            dest_offset = dest.get("timezone")
+            if dest_offset is None:
+                continue
+            diff = abs(dest_offset - offset_seconds)
+            if diff < best_diff:
+                best_diff = diff
+                best_dest = dest
+
+        if not best_dest or best_diff > 3600 * 3:
+            # No close match found — use a default of 14.5 hours after takeoff
+            _LOGGER.debug("Santa Chat: no close timezone match in route, using default ETA")
+            return self._get_default_eta_seconds()
+
+        # Map the destination's arrival time to the Christmas Eve window
+        actual_from = route[0].get("departure", 0) or 0
+        actual_to = route[-1].get("arrival", 0) or 0
+        if actual_to == actual_from:
+            return 0
+
+        year_start = datetime(
+            now.year, 12, 24, 10, 0, 0, tzinfo=timezone.utc
+        ).timestamp() * 1000
+        year_end = year_start + 90_000_000
+
+        dest_arrival = best_dest.get("arrival", 0)
+        if not dest_arrival:
+            return self._get_default_eta_seconds()
+
+        adjusted_arrival = year_start + (
+            (dest_arrival - actual_from) / (actual_to - actual_from)
+        ) * (year_end - year_start)
+
+        current = now.timestamp() * 1000
+        if current >= adjusted_arrival:
+            return 0
+
+        return int((adjusted_arrival - current) / 1000)
+
+    def _get_default_eta_seconds(self) -> int:
+        """Compute a default ETA of 14.5 hours after takeoff."""
+        now = datetime.now(timezone.utc)
+        year_start = datetime(
+            now.year, 12, 24, 10, 0, 0, tzinfo=timezone.utc
+        ).timestamp() * 1000
+        eta_time = year_start + 14.5 * 3600 * 1000  # 14.5 hours after takeoff
+        current = now.timestamp() * 1000
+        if current >= eta_time:
+            return 0
+        return int((eta_time - current) / 1000)
+
     def _get_tracker_data(self) -> dict[str, Any]:
         """Read Santa Tracker sensors and return a dict of tracker values.
 
@@ -690,6 +784,10 @@ class SantaChatCoordinator(DataUpdateCoordinator):
         data["ho_ho_hos"] = _read_int("ho_ho_hos_live")
         data["homes_visited"] = _read_int("homes_visited_live")
 
+        # Read ETA and distance from external sensors (if they exist)
+        data["eta_seconds"] = _read_int("eta_seconds")
+        data["distance_away"] = _read_float("distance_away")
+
         # If no external sensors found, fall back to computed position from bundled route
         if not data.get("last_city") and not data.get("presents"):
             computed = self._compute_santa_position()
@@ -710,6 +808,10 @@ class SantaChatCoordinator(DataUpdateCoordinator):
                     data["journey_pct"] = round(
                         ((current - year_start) / (year_end - year_start)) * 100, 1
                     )
+
+        # Always compute ETA from bundled route if no external ETA sensor exists
+        if data.get("eta_seconds") is None:
+            data["eta_seconds"] = self._get_eta_seconds()
 
         return data
 
@@ -806,7 +908,9 @@ class SantaChatCoordinator(DataUpdateCoordinator):
             # Santa Tracker config
             "tracker_enabled": self.entry.data.get(CONF_TRACKER_ENABLED, False),
             "tracker_prefix": self.entry.data.get(CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX),
+            "timezone": self.entry.data.get(CONF_TIMEZONE, DEFAULT_TIMEZONE),
             "tracker_data": self._get_tracker_data() if self.entry.data.get(CONF_TRACKER_ENABLED, False) else {},
+            "eta_seconds": self._get_eta_seconds() if self.entry.data.get(CONF_TRACKER_ENABLED, False) else 0,
             # Error sensor attributes
             "error_state": self._error_state,
             "last_error": self._last_error,
