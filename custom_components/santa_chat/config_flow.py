@@ -19,6 +19,7 @@ from .const import (
     CONF_QUICK_PROMPTS,
     CONF_SANTA_PROMPT,
     CONF_SUBTITLE,
+    CONF_TIMEZONE,
     CONF_TITLE,
     CONF_TODO_LIST_ENTITY,
     CONF_TRACKER_ENABLED,
@@ -31,6 +32,7 @@ from .const import (
     DEFAULT_QUICK_PROMPTS,
     DEFAULT_SANTA_PROMPT,
     DEFAULT_SUBTITLE,
+    DEFAULT_TIMEZONE,
     DEFAULT_TITLE,
     DEFAULT_TRACKER_PREFIX,
     DEFAULT_WISH_LIST_LABEL,
@@ -169,6 +171,9 @@ class SantaChatConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_TRACKER_PREFIX: self._santa_data.get(
                     CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX
                 ),
+                CONF_TIMEZONE: self._santa_data.get(
+                    CONF_TIMEZONE, DEFAULT_TIMEZONE
+                ),
             }
             return self.async_create_entry(
                 title=f"Santa Chat — {data[CONF_KID_NAME]}",
@@ -182,6 +187,9 @@ class SantaChatConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_TRACKER_ENABLED, default=False): bool,
                     vol.Optional(
                         CONF_TRACKER_PREFIX, default=DEFAULT_TRACKER_PREFIX
+                    ): str,
+                    vol.Optional(
+                        CONF_TIMEZONE, default=DEFAULT_TIMEZONE
                     ): str,
                 }
             ),
@@ -272,6 +280,10 @@ class SantaChatOptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(
                         CONF_TRACKER_PREFIX,
                         default=c.get(CONF_TRACKER_PREFIX, DEFAULT_TRACKER_PREFIX),
+                    ): str,
+                    vol.Optional(
+                        CONF_TIMEZONE,
+                        default=c.get(CONF_TIMEZONE, DEFAULT_TIMEZONE),
                     ): str,
                 }
             ),
